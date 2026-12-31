@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+*.jks
+*.keystore
+*.apk
+
+# Recordings and screenshots of a real home screen: personal apps and library.
+previews/shield/
