@@ -76,3 +76,7 @@ open. For the same reason **Offer as Home app** can't be turned off while it is 
 
 Release builds are signed with this PC's debug key (`~\.android\debug.keystore`). Without that
 file, a new build can't update an installed one; it has to be uninstalled first.
+
+## License
+
+[MIT](LICENSE)
