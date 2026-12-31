@@ -62,11 +62,7 @@ import com.shieldlauncher.tv.data.Link
 import com.shieldlauncher.tv.model.AppEntry
 import com.shieldlauncher.tv.model.moveApp
 import com.shieldlauncher.tv.model.moveFavorite
-import com.shieldlauncher.tv.model.sceneAfter
-import com.shieldlauncher.tv.model.sceneDay
-import com.shieldlauncher.tv.model.sceneOf
 import com.shieldlauncher.tv.model.slides
-import com.shieldlauncher.tv.model.switchScene
 import java.time.Instant
 import java.time.ZoneId
 
@@ -94,9 +90,9 @@ fun HomeScreen(ui: UiState) {
     val clock = minute()
     val today by remember { derivedStateOf { clock.value.let { Instant.ofEpochMilli(launcher.now()).atZone(ZoneId.systemDefault()).toLocalDate() } } }
     val shelf = launcher.titles
-    val titles = remember(discover, store.ready, shelf.trending, shelf.known, shelf.inPlex, store.layout.saved, store.apps, today) {
+    val titles = remember(discover, store.ready, shelf.trending, shelf.festive, shelf.known, shelf.inPlex, store.layout.saved, store.apps, today) {
         if (!discover || !store.ready) emptyList()
-        else slides(shelf.trending, store.layout.saved, shelf.known, shelf.inPlex, store.apps.mapTo(HashSet()) { it.key }, today)
+        else slides(shelf.trending, store.layout.saved, shelf.known, shelf.inPlex, store.apps.mapTo(HashSet()) { it.key }, today, festive = shelf.festive, occasion = shelf.occasionLabel)
     }
     val row = rememberLazyListState()
     var hasFocus by remember { mutableStateOf(false) }
@@ -142,7 +138,6 @@ fun HomeScreen(ui: UiState) {
             list.scroll { scrollBy(by); scrollBy(-by) }
         }
     }
-    LaunchedEffect(store.layout.scene) { row.scrollToItem(0) }
     LaunchedEffect(ui.homePresses) {
         if (ui.homePresses > 0) {
             row.scrollToItem(0)
@@ -194,7 +189,7 @@ fun HomeScreen(ui: UiState) {
         }
     }
 
-    // Tiles make way for the one being moved. Everything else, like a new scene, is instant.
+    // Tiles make way for the one being moved. Everything else is instant.
     val sliding = ui.moving != null
     val gridSize = home.folders.size + home.apps.size
     fun lookAt(i: Int) = i % columns / (columns - 1f)
@@ -293,7 +288,6 @@ private const val MOVING = "Arrows move it, OK keeps it, Back cancels"
 @Composable
 private fun TopBar(ui: UiState, compact: Boolean) = Box(Modifier.fillMaxWidth().height(40.dp)) {
     val launcher = LocalLauncher.current
-    val store = launcher.store
     val device = launcher.device
     var active by remember { mutableStateOf(false) }
     // Stays out of the way until you go up there.
@@ -307,49 +301,29 @@ private fun TopBar(ui: UiState, compact: Boolean) = Box(Modifier.fillMaxWidth().
             Modifier.weight(1f).padding(end = 16.dp),
             when { !explain -> null; else -> ui.moving?.app?.label ?: ui.title },
             if (ui.moving != null) MOVING else ui.subtitle,
+            ui.scenery.greeting,
         )
         Row(
             Modifier.onFocusChanged { active = it.hasFocus }.graphicsLayer { alpha = shown.value },
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val scene = store.layout.scene
-            fun describeScene(id: String) = ui.describe(sceneOf(id).name, "Press OK for ${sceneAfter(id).name}")
-            TvSurface(
-                id = "top:scene", focus = ui.homeFocus, description = "Scene, ${sceneOf(scene).name}",
-                corner = 20.dp, fill = Color(0x1FFFFFFF), focusedFill = Ink,
-                modifier = Modifier.rowEnds(start = true, end = false).height(40.dp),
-                onFocus = { describeScene(store.layout.scene) },
-                onClick = {
-                    val day = sceneDay(launcher.now())
-                    store.update { it.switchScene(sceneAfter(it.scene).id, store.apps).let { l -> l.copy(prefs = l.prefs.copy(sceneDay = day)) } }
-                    describeScene(store.layout.scene)
-                },
-            ) { focused ->
-                val tint = if (focused) Night else Ink
-                Row(
-                    Modifier.align(Alignment.Center).padding(horizontal = 14.dp),
-                    Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-                ) {
-                    Image(painterResource(R.drawable.ic_scene), null, Modifier.size(18.dp), colorFilter = ColorFilter.tint(tint))
-                    Label(sceneOf(scene).name, size = 14.sp, color = tint, weight = FontWeight.Medium)
-                }
-            }
-            if (compact) TopButton("pick", R.drawable.ic_dice, "Pick something for me", { "Choose a mood and how much time you have" }, ui) { ui.open(Overlay.Pick) }
+            val first = if (compact) "pick" else if (launcher.voice.available) "voice" else "search"
+            if (compact) TopButton("pick", R.drawable.ic_dice, "Pick something for me", { "Choose a mood and how much time you have" }, ui, first) { ui.open(Overlay.Pick) }
             if (LocalLauncher.current.voice.available) {
-                TopButton("voice", R.drawable.ic_mic, "Voice search", { "Say a movie, a show, or “open Netflix”" }, ui) { ui.search(speaking = true) }
+                TopButton("voice", R.drawable.ic_mic, "Voice search", { "Say a movie, a show, or “open Netflix”" }, ui, first) { ui.search(speaking = true) }
             }
-            TopButton("search", R.drawable.ic_search, "Search", { "Find an app, a movie or a show" }, ui) { ui.search(speaking = false) }
+            TopButton("search", R.drawable.ic_search, "Search", { "Find an app, a movie or a show" }, ui, first) { ui.search(speaking = false) }
             if (hasInputs) {
-                TopButton("inputs", R.drawable.ic_input, "Inputs", { "HDMI and other sources" }, ui) { ui.open(Overlay.Inputs) }
+                TopButton("inputs", R.drawable.ic_input, "Inputs", { "HDMI and other sources" }, ui, first) { ui.open(Overlay.Inputs) }
             }
             val (icon, state) = when (link) {
                 Link.Offline -> R.drawable.ic_offline to "Not connected"
                 Link.Wifi -> R.drawable.ic_wifi to "Connected over Wi-Fi"
                 Link.Ethernet -> R.drawable.ic_ethernet to "Connected by cable"
             }
-            TopButton("network", icon, "Network", { state }, ui) { device.network() }
-            TopButton("storage", R.drawable.ic_storage, "Storage", { device.freeSpace() }, ui) { device.storage() }
-            TopButton("settings", R.drawable.ic_settings, "Settings", { "Launcher and system settings" }, ui) {
+            TopButton("network", icon, "Network", { state }, ui, first) { device.network() }
+            TopButton("storage", R.drawable.ic_storage, "Storage", { device.freeSpace() }, ui, first) { device.storage() }
+            TopButton("settings", R.drawable.ic_settings, "Settings", { "Launcher and system settings" }, ui, first) {
                 ui.open(Overlay.Settings)
             }
         }
@@ -357,7 +331,7 @@ private fun TopBar(ui: UiState, compact: Boolean) = Box(Modifier.fillMaxWidth().
 }
 
 @Composable
-private fun TopButton(name: String, icon: Int, title: String, detail: () -> String, ui: UiState, onClick: () -> Unit) {
+private fun TopButton(name: String, icon: Int, title: String, detail: () -> String, ui: UiState, first: String, onClick: () -> Unit) {
     TvSurface(
         id = "top:$name",
         focus = ui.homeFocus,
@@ -367,7 +341,7 @@ private fun TopButton(name: String, icon: Int, title: String, detail: () -> Stri
         fill = Color(0x1FFFFFFF),
         focusedFill = Ink,
         onFocus = { ui.describe(title, detail()) },
-        modifier = Modifier.rowEnds(start = false, end = name == "settings").size(40.dp),
+        modifier = Modifier.rowEnds(start = name == first, end = name == "settings").size(40.dp),
     ) { focused ->
         Image(
             painterResource(icon), null,

@@ -31,16 +31,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,16 +63,20 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.exp
 
 /** Artwork behind the screen: [current] fades in over [previous]. */
 class Still {
     var previous by mutableStateOf<ImageBitmap?>(null)
     var current by mutableStateOf<ImageBitmap?>(null)
     val shown = Animatable(0f)
+    /** When [current] and [previous] appeared, by the clock given to [rememberStill]. */
+    var since = 0L
+    var before = 0L
 }
 
 @Composable
-fun rememberStill(path: String?, wait: Long, fade: Int = 450): Still {
+fun rememberStill(path: String?, wait: Long, fade: Int = 450, clock: () -> Long = { 0 }): Still {
     val titles = LocalLauncher.current.titles
     val still = remember { Still() }
     LaunchedEffect(path) {
@@ -80,6 +84,8 @@ fun rememberStill(path: String?, wait: Long, fade: Int = 450): Still {
         val next = path?.let { titles.backdrop(it) }
         if (next == null && still.current == null) return@LaunchedEffect
         still.previous = still.current
+        still.before = still.since
+        still.since = clock()
         still.current = next
         still.shown.snapTo(0f)
         still.shown.animateTo(1f, tween(fade))
@@ -101,28 +107,34 @@ private fun DrawScope.drawStill(still: Still) {
     drawRect(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Night.copy(alpha = 0.85f)), alpha = strength)
 }
 
-/** Fills everything right of [left]. A new picture settles from [zoom] larger. */
-internal fun DrawScope.drawPictures(still: Still, left: Float = 0f, zoom: Float = 0f) {
+/**
+ * Fills everything right of [left]. A new picture settles from [zoom] larger. With a time [now]
+ * it also creeps closer for as long as it shows, and is moved aside by [shift].
+ */
+internal fun DrawScope.drawPictures(still: Still, left: Float = 0f, zoom: Float = 0f, now: Long? = null, shift: Float = 0f) {
+    fun closer(since: Long) = if (now == null) 1f else 1.06f + 0.12f * (1 - exp((since - now) / 16_000f))
     val amount = still.shown.value
     val current = still.current
-    still.previous?.let { picture(it, if (current == null) 1f - amount else 1f, left, 1f) }
-    if (current != null) picture(current, amount, left, 1f + zoom * (1f - amount))
+    still.previous?.let { picture(it, if (current == null) 1f - amount else 1f, left, closer(still.before), shift) }
+    if (current != null) picture(current, amount, left, closer(still.since) + zoom * (1f - amount), shift)
 }
 
-private fun DrawScope.picture(image: ImageBitmap, alpha: Float, left: Float, zoom: Float) {
+private fun DrawScope.picture(image: ImageBitmap, alpha: Float, left: Float, zoom: Float, shift: Float) {
     if (alpha <= 0f) return
     val width = size.width - left
-    val scale = maxOf(width / image.width, size.height / image.height)
-    val shown = Size(image.width * scale * zoom, image.height * scale * zoom)
+    val times = maxOf(width / image.width, size.height / image.height) * zoom
     clipRect(left = left) {
-        drawImage(
-            image,
-            // Faces tend to be in the upper half, so that is what stays when the height doesn't fit.
-            dstOffset = IntOffset((left + (width - shown.width) / 2).toInt(), ((size.height - shown.height) * 0.3f).toInt()),
-            dstSize = IntSize(shown.width.toInt(), shown.height.toInt()),
-            alpha = alpha,
-            filterQuality = FilterQuality.Low,
-        )
+        // Drawn at its exact place and size. Rounded to whole pixels, a slow zoom trembles.
+        withTransform({
+            translate(
+                left + (width - image.width * times) / 2 + shift,
+                // Faces tend to be in the upper half, so that is what stays when the height doesn't fit.
+                (size.height - image.height * times) * 0.3f,
+            )
+            scale(times, times, Offset.Zero)
+        }) {
+            drawImage(image, dstSize = IntSize(image.width, image.height), alpha = alpha, filterQuality = FilterQuality.Low)
+        }
     }
 }
 

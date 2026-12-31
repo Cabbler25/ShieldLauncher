@@ -84,7 +84,8 @@ fun AppTile(
         modifier = modifier.aspectRatio(16f / 9f).onPlaced { place.at = it },
         scale = if (moving) 1.14f else 1.1f,
         corner = 16.dp,
-        glow = { art?.let { Color(it.accent) } ?: ui.accent },
+        rim = { art?.let { Color(it.accent) } ?: ui.accent },
+        snow = { ui.motion.snow },
         fill = Raised,
         onFocus = {
             ui.describe(app.label, "")
@@ -128,7 +129,8 @@ fun FolderTile(
         modifier = modifier.aspectRatio(16f / 9f),
         scale = 1.1f,
         corner = 16.dp,
-        glow = { Dim },
+        rim = { Dim },
+        snow = { ui.motion.snow },
         fill = Raised,
         onFocus = {
             ui.describe(folder.name, subtitle)

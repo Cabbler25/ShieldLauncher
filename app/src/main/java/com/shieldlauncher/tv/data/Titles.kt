@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.shieldlauncher.tv.model.Detail
 import com.shieldlauncher.tv.model.DetailReply
+import com.shieldlauncher.tv.model.Festive
 import com.shieldlauncher.tv.model.Length
 import com.shieldlauncher.tv.model.Mood
 import com.shieldlauncher.tv.model.SERVICES
@@ -48,6 +49,7 @@ class Titles(context: Context, private val key: String, private val get: (String
     private class Saved(
         val fetched: Long, val titles: List<Title>,
         val known: Map<String, Detail> = emptyMap(), val inPlex: Set<String> = emptySet(),
+        val festive: List<Title> = emptyList(), val occasion: String = "", val occasionLabel: String = "",
     )
 
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
@@ -77,6 +79,32 @@ class Titles(context: Context, private val key: String, private val get: (String
     var inPlex by mutableStateOf(emptySet<String>())
         private set
 
+    /** Movies for the time of year, called [occasion]. */
+    var festive by mutableStateOf(emptyList<Title>())
+        private set
+    private var occasion = ""
+    var occasionLabel = ""
+        private set
+
+    /** Finds the movies for [wanted], once per occasion. */
+    suspend fun celebrate(wanted: Festive?) {
+        if (!enabled || wanted?.id.orEmpty() == occasion) return
+        while (wanted != null) {
+            val found = withContext(Dispatchers.IO) {
+                (1..2).map { page -> async(workers) { ask<TitlesReply>("discover/movie", FESTIVE + wanted.query + ("page" to "$page"))?.titles() } }.awaitAll()
+            }.filterNotNull().flatten().distinctBy { it.key }
+            if (found.isNotEmpty()) {
+                occasionLabel = wanted.label
+                festive = found
+                break
+            }
+            delay(RETRY)
+        }
+        if (wanted == null) festive = emptyList()
+        occasion = wanted?.id.orEmpty()
+        keep()
+    }
+
     fun start(scope: CoroutineScope) {
         if (!enabled) return
         scope.launch {
@@ -86,6 +114,9 @@ class Titles(context: Context, private val key: String, private val get: (String
                 trending = saved.titles
                 known = saved.known
                 inPlex = saved.inPlex
+                festive = saved.festive
+                occasion = saved.occasion
+                occasionLabel = saved.occasionLabel
             }
         }
     }
@@ -102,14 +133,14 @@ class Titles(context: Context, private val key: String, private val get: (String
                     continue
                 }
                 if (trending.isEmpty()) trending = list // the very first time there is nothing else to show
-                val all = (list + kept).distinctBy { it.key }
+                val all = (list + kept + festive).distinctBy { it.key }
                 val fresh = lookUp(all)
                 fetched = System.currentTimeMillis()
                 known = all.mapNotNull { title -> (fresh[title.key] ?: known[title.key])?.let { title.key to it } }.toMap()
                 trending = list
                 keep()
             } else {
-                val missing = (trending + kept).filter { it.key !in known }
+                val missing = (trending + kept + festive).distinctBy { it.key }.filter { it.key !in known }
                 if (missing.isNotEmpty()) {
                     known = known + lookUp(missing)
                     keep()
@@ -126,7 +157,7 @@ class Titles(context: Context, private val key: String, private val get: (String
     /** [has] answers null when it can't tell, and then the last answer stands. */
     suspend fun checkPlex(titles: List<Title>, has: suspend (Title) -> Boolean?) {
         val answers = titles.associate { it.key to has(it) }
-        val now = titles.mapNotNullTo(HashSet()) { it.key.takeIf { key -> answers[key] ?: (key in inPlex) } }
+        val now = inPlex.filterTo(HashSet()) { answers[it] != false } + answers.filterValues { it == true }.keys
         if (now == inPlex) return
         inPlex = now
         keep()
@@ -222,7 +253,7 @@ class Titles(context: Context, private val key: String, private val get: (String
     }
 
     private suspend fun keep() = withContext(disk) {
-        val value = Saved(fetched, trending, known, inPlex)
+        val value = Saved(fetched, trending, known, inPlex, festive, occasion, occasionLabel)
         try {
             file.writeText(json.encodeToString(Saved.serializer(), value))
         } catch (e: IOException) {
@@ -246,6 +277,7 @@ class Titles(context: Context, private val key: String, private val get: (String
     }
 
     private companion object {
+        val FESTIVE = mapOf("sort_by" to "popularity.desc", "include_adult" to "false", "vote_count.gte" to "200", "vote_average.gte" to "6")
         const val FRESH = 12 * 60 * 60_000L
         const val RETRY = 10 * 60_000L
         const val KEEP = 10 * 24 * 60 * 60_000L

@@ -28,7 +28,11 @@ data class Prefs(
     val idleMinutes: Int = 5,
     /** "auto" follows the sun, or "always" or "off". */
     val evening: String = "auto",
-    val living: Boolean = true,
+    /** How much moves in the background: "off", "subtle" or "full". */
+    val effects: String = "full",
+    /** Looks for the seasons, holidays and [days]. */
+    val seasons: Boolean = true,
+    val days: List<SpecialDay> = emptyList(),
     val sounds: Boolean = false,
     /** Weather is off until a city is chosen. */
     val city: City? = null,
@@ -36,9 +40,6 @@ data class Prefs(
     val autoWeather: Boolean = false,
     /** The row of movies and shows. */
     val discover: Boolean = true,
-    /** Scenes follow the time of day, except on [sceneDay], when the user chose one. */
-    val autoScenes: Boolean = true,
-    val sceneDay: Long = -1,
 )
 
 /**
@@ -53,7 +54,7 @@ data class Layout(
     val folders: List<Folder> = emptyList(),
     val prefs: Prefs = Prefs(),
     val seeded: Boolean = false,
-    /** [favorites] and the colors in [prefs] belong to this scene; [looks] keeps the others. */
+    /** Only read from older versions, by [withoutScenes]. */
     val scene: String = "everyday",
     val looks: Map<String, Look> = emptyMap(),
     /** Newest first. */

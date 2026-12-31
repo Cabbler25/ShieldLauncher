@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -22,18 +23,30 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.shieldlauncher.tv.model.autoScene
+import com.shieldlauncher.tv.model.festiveOf
 import com.shieldlauncher.tv.model.sawApps
 import com.shieldlauncher.tv.ui.Background
+import com.shieldlauncher.tv.ui.Countdown
 import com.shieldlauncher.tv.ui.EveningLight
+import com.shieldlauncher.tv.ui.Foreground
 import com.shieldlauncher.tv.ui.HomeScreen
 import com.shieldlauncher.tv.ui.IdleScreen
 import com.shieldlauncher.tv.ui.LocalLauncher
+import com.shieldlauncher.tv.ui.NewYearWatch
 import com.shieldlauncher.tv.ui.OverlayHost
 import com.shieldlauncher.tv.ui.UiState
+import com.shieldlauncher.tv.ui.minute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
+
+/** Everything on the remote that isn't volume or power. */
+private val REMOTE = setOf(
+    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
+    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MENU,
+)
 
 class MainActivity : ComponentActivity() {
     internal val ui = UiState()
@@ -53,12 +66,17 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Root() {
         val prefs = launcher.store.layout.prefs
+        val clock = minute()
+        val today by remember { derivedStateOf { Instant.ofEpochMilli(clock.value).atZone(ZoneId.systemDefault()).toLocalDate() } }
         Box(Modifier.fillMaxSize()) {
             Background(ui, prefs)
             HomeScreen(ui)
+            Foreground(ui, prefs)
             ui.overlays.lastOrNull()?.let { overlay -> key(overlay) { OverlayHost(overlay, ui) } }
             EveningLight(ui, prefs.evening)
             if (ui.idle) IdleScreen()
+            NewYearWatch(ui, prefs.seasons)
+            ui.party?.let { Countdown(ui, it) }
         }
         LaunchedEffect(prefs.sounds) { launcher.sounds.enable(prefs.sounds) }
         // As the Home app, Back has nowhere to go; it returns to the top instead.
@@ -87,7 +105,13 @@ class MainActivity : ComponentActivity() {
         }
         val saved = launcher.store.layout.saved
         val kept = remember(saved) { saved.map { it.title } }
-        LaunchedEffect(prefs.discover, kept, launcher.store.ready, owner) {
+        // Whatever was saved last time is there as soon as anything is trending.
+        val loaded = launcher.titles.trending.isNotEmpty()
+        val festive = if (prefs.seasons && prefs.discover) festiveOf(today) else null
+        LaunchedEffect(festive?.id, loaded, owner) {
+            if (loaded) owner.repeatOnLifecycle(Lifecycle.State.STARTED) { launcher.titles.celebrate(festive) }
+        }
+        LaunchedEffect(prefs.discover, kept, launcher.titles.festive, launcher.store.ready, owner) {
             if (!prefs.discover || !launcher.store.ready) return@LaunchedEffect
             owner.repeatOnLifecycle(Lifecycle.State.STARTED) { launcher.titles.follow(kept) }
         }
@@ -97,6 +121,11 @@ class MainActivity : ComponentActivity() {
                 withContext(Dispatchers.Main) { delay(1_500) } // after everything that is drawn first
                 launcher.titles.checkPlex((launcher.titles.trending + kept).distinctBy { it.key }, launcher.plex::has)
             }
+        }
+        LaunchedEffect(launcher.titles.festive, launcher.plex.connected) {
+            if (!launcher.plex.connected || launcher.titles.festive.isEmpty()) return@LaunchedEffect
+            withContext(Dispatchers.Main) { delay(6_000) }
+            launcher.titles.checkPlex(launcher.titles.festive, launcher.plex::has)
         }
         // Remember where a saved title streams the first time that is known; anything later is news.
         LaunchedEffect(saved, launcher.titles.known) {
@@ -117,7 +146,7 @@ class MainActivity : ComponentActivity() {
                 lastInput = SystemClock.uptimeMillis()
                 while (true) {
                     val left = lastInput + prefs.idleMinutes * 60_000L - SystemClock.uptimeMillis()
-                    if (left <= 0) ui.idle = true
+                    if (left <= 0 && ui.party == null) ui.idle = true
                     withContext(Dispatchers.Main) { delay(if (left <= 0) 60_000 else left) }
                 }
             }
@@ -130,6 +159,11 @@ class MainActivity : ComponentActivity() {
         if (event.action == KeyEvent.ACTION_DOWN) {
             launcher.sounds.lastKey = lastInput
             ui.keyPresses++
+        }
+        if (ui.party != null && event.action == KeyEvent.ACTION_DOWN && event.keyCode in REMOTE) {
+            ui.endParty()
+            wakeKey = event.keyCode
+            return true
         }
         // The press that wakes the idle clock does nothing else, release included.
         if (ui.idle && event.action == KeyEvent.ACTION_DOWN) {
@@ -156,12 +190,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (ui.moving == null && ui.overlays.isEmpty()) launcher.store.update { it.autoScene(launcher.now(), launcher.store.apps) }
+        if (ui.keyPresses > 0) ui.keyPresses++ // the background comes alive again, too
     }
 
     override fun onStop() {
         super.onStop()
         ui.idle = false
+        ui.preview = null
         launcher.store.flush()
     }
 }

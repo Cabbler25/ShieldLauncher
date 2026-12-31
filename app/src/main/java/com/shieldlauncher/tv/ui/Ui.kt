@@ -23,7 +23,10 @@ import androidx.compose.ui.unit.sp
 import com.shieldlauncher.tv.LauncherApp
 import com.shieldlauncher.tv.model.AppEntry
 import com.shieldlauncher.tv.model.DEFAULT_ACCENT
+import com.shieldlauncher.tv.model.Heavens
 import com.shieldlauncher.tv.model.Layout
+import com.shieldlauncher.tv.model.Scenery
+import com.shieldlauncher.tv.model.SpecialDay
 import com.shieldlauncher.tv.model.Title
 
 val Ink = Color(0xFFF2F5FA)
@@ -110,6 +113,9 @@ sealed interface Overlay {
     data object Found : Overlay
     data object PlexLink : Overlay
     data object PlexMenu : Overlay
+    data object Holidays : Overlay
+    data object AddDay : Overlay
+    data class DayMenu(val day: SpecialDay) : Overlay
 }
 
 /** An app being rearranged; [before] is what Back returns to. */
@@ -145,6 +151,24 @@ class UiState {
     var keyPresses by mutableIntStateOf(0)
     /** 0 by day, 1 at night. */
     var warmth: State<Float> by mutableStateOf(mutableFloatStateOf(0f))
+    val motion = Motion()
+    /** [look], smoothed. */
+    var lean: State<Float> by mutableStateOf(mutableFloatStateOf(0.5f))
+    var scenery by mutableStateOf(Scenery())
+    var heavens by mutableStateOf(Heavens(30f, 0f))
+    var october by mutableStateOf(false)
+    /** Which of the previews is showing instead of today, until the launcher is left. */
+    var preview by mutableStateOf<Int?>(null)
+    var party by mutableStateOf<Party?>(null)
+    /** The New Year that has been counted down to, or waved away. */
+    var partyOver = 0L
+        private set
+
+    fun endParty() {
+        partyOver = party?.at ?: return
+        party = null
+    }
+
     var wallpaperVersion by mutableIntStateOf(0)
     /** True for a menu opened from the favorites row, so Move acts on that row. */
     var menuFromFavorites = false

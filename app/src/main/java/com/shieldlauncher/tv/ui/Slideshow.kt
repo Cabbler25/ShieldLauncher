@@ -79,7 +79,8 @@ fun Slideshow(slides: List<Slide>, ui: UiState, focus: FocusMemory) {
     var focused by remember { mutableStateOf(false) }
     var color by remember { mutableStateOf(ui.accent) }
     val tint = animateColorAsState(lerp(Card, color, 0.24f), tween(800), label = "slide")
-    val still = rememberStill(title?.backdrop, 100, 800)
+    val still = rememberStill(title?.backdrop, 100, 800) { ui.motion.millis }
+    val alive = launcher.store.layout.prefs.effects != "off"
     val enter = remember { Animatable(1f) }
     val from = remember { arrayOf(title?.key) }
     val mark = animateFloatAsState(at.toFloat(), tween(450), label = "mark")
@@ -123,7 +124,8 @@ fun Slideshow(slides: List<Slide>, ui: UiState, focus: FocusMemory) {
         description = title?.name ?: "Trending this week",
         modifier = Modifier.fillMaxWidth().height(232.dp).onFocusChanged { focused = it.hasFocus },
         corner = 24.dp, scale = 1.015f, fill = Card,
-        glow = { color },
+        rim = { color },
+        snow = { ui.motion.snow },
         onFocus = {
             ui.look = 0.5f
             if (title != null) ui.describe(title.name, title.line())
@@ -145,14 +147,16 @@ fun Slideshow(slides: List<Slide>, ui: UiState, focus: FocusMemory) {
         Canvas(Modifier.fillMaxSize()) {
             val base = tint.value
             drawRect(base)
-            drawPictures(still, left = size.width * 0.28f, zoom = 0.07f)
+            // The picture moves against the text as you go from side to side, which gives it depth.
+            if (alive) drawPictures(still, left = size.width * 0.28f, zoom = 0.07f, now = ui.motion.millis, shift = (0.5f - ui.lean.value) * size.width * 0.036f)
+            else drawPictures(still, left = size.width * 0.28f, zoom = 0.07f)
             drawRect(Brush.horizontalGradient(0f to base, 0.12f to base.copy(alpha = 0.86f), 1f to base.copy(alpha = 0f), startX = size.width * 0.28f, endX = size.width * 0.74f))
             drawRect(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Color(0x99000000)))
         }
         Column(
             Modifier.align(Alignment.CenterStart).padding(start = 34.dp).width(450.dp).graphicsLayer {
                 alpha = enter.value
-                translationX = (1f - enter.value) * 28.dp.toPx()
+                translationX = (1f - enter.value) * 28.dp.toPx() - if (alive) (0.5f - ui.lean.value) * 14.dp.toPx() else 0f
             },
         ) {
             Row(Modifier.height(24.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {

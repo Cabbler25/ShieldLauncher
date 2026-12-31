@@ -84,23 +84,16 @@ class ModelTest {
         assertEquals(Layout(hidden = setOf("a")), json.decodeFromString<Layout>("""{"hidden":["a"],"future":1}"""))
     }
 
-    @Test fun scenesKeepTheirOwnFavoritesAndColors() {
-        val apps = listOf(app("n", "Netflix"), app("g", "GeForce NOW"), app("s", "Plex Media Server"), app("m", "YouTube Music"), app("x", "Tool"))
-        val home = Layout(favorites = listOf("x"), prefs = Prefs(wallpaper = "ocean", accent = 5, columns = 7))
-        val movies = home.switchScene("movies", apps)
-        assertEquals(listOf("n"), movies.favorites)
-        assertEquals("ember" to 0L, movies.prefs.wallpaper to movies.prefs.accent)
-        assertEquals("everything else is shared", 7, movies.prefs.columns)
-        val edited = movies.toggleFavorite("x").switchScene("gaming", apps)
-        assertEquals(listOf("g"), edited.favorites)
-        assertEquals(listOf("n", "x"), edited.switchScene("movies", apps).favorites)
-        val back = edited.switchScene("everyday", apps)
-        assertEquals(home.favorites to home.prefs, back.favorites to back.prefs)
-        assertEquals("everyday", generateSequence("everyday") { sceneAfter(it).id }.elementAt(Scenes.size))
+    @Test fun whatWasEverydayIsWhatStays() {
+        val everyday = Look(listOf("x", "y"), "ocean", 5)
+        val night = Layout(favorites = listOf("n"), prefs = Prefs(wallpaper = "ember", columns = 7), scene = "movies", looks = mapOf("everyday" to everyday))
+        assertEquals(Layout(favorites = listOf("x", "y"), prefs = Prefs(wallpaper = "ocean", accent = 5, columns = 7)), night.withoutScenes())
+        val day = Layout(favorites = listOf("x"), prefs = Prefs(wallpaper = "forest"), looks = mapOf("everyday" to everyday, "movies" to everyday))
+        assertEquals("the one in use wins over an old copy", day.copy(looks = emptyMap()), day.withoutScenes())
+        assertEquals(Layout(), Layout().withoutScenes())
+        val old = Json { ignoreUnknownKeys = true }.decodeFromString<Layout>("""{"favorites":["n"],"scene":"morning","prefs":{"autoScenes":true,"sceneDay":3},"looks":{"everyday":{"favorites":["x"],"wallpaper":"forest","accent":0}}}""")
+        assertEquals(listOf("x") to "forest", old.withoutScenes().let { it.favorites to it.prefs.wallpaper })
     }
-
-    @Test fun aSceneWithNothingToSuggestKeepsTheFavorites() =
-        assertEquals(listOf("a"), Layout(favorites = listOf("a")).switchScene("gaming", installed).favorites)
 
     @Test fun eveningFollowsTheSeasons() {
         fun at(hour: Int, day: Int, latitude: Double = 42.0, summer: Boolean = false) = eveningWarmth(hour * 60, day, latitude, summer)
@@ -273,18 +266,85 @@ class ModelTest {
         assertEquals("One. Two three four…", shorten("One. Two three four, five six", 23))
     }
 
-    @Test fun scenesHaveTheirHours() {
+    @Test fun holidaysFallOnTheirDays() {
+        assertEquals(LocalDate.of(2026, 4, 5), easter(2026))
+        assertEquals(LocalDate.of(2027, 3, 28), easter(2027))
+        assertEquals(LocalDate.of(2038, 4, 25), easter(2038))
+        fun on(month: Int, day: Int, country: String = "US") = holidayOf(LocalDate.of(2026, month, day), country)?.name
+        assertEquals("Thanksgiving", on(11, 26))
+        assertEquals(null, on(11, 27))
+        assertEquals("Thanksgiving", on(10, 12, "CA"))
+        assertEquals("not here", null, on(10, 12))
+        assertEquals(null, on(11, 26, "DE"))
+        assertEquals("Fourth of July", on(7, 4))
+        assertEquals(null, on(7, 4, "GB"))
+        assertEquals("New Year's", on(12, 30))
+        assertEquals("New Year's", on(1, 1))
+        assertEquals(null, on(1, 2))
+        assertEquals("Halloween", on(10, 31))
+        assertEquals("Christmas", on(12, 25, "NZ"))
+        for (n in 0L..730L) holidayOf(LocalDate.of(2027, 1, 1).plusDays(n), "US") // the 31st and leap days, too
+    }
+
+    @Test fun realWeatherComesBeforeTheSeason() {
+        fun at(month: Int, day: Int, sky: Sky?, days: List<SpecialDay> = emptyList(), seasons: Boolean = true) =
+            sceneryOf(LocalDate.of(2026, month, day), sky, dark = true, south = false, country = "US", days = days, seasons = seasons)
+        assertEquals(setOf(Falling.Snow), at(1, 20, Sky.Clear).falling.keys)
+        assertEquals("no snow in the rain", setOf(Falling.Rain), at(1, 20, Sky.Rain).falling.keys)
+        assertEquals(setOf(Falling.Rain), at(12, 25, Sky.Rain).falling.keys)
+        assertTrue("but the lights are up", at(12, 25, Sky.Rain).lights)
+        assertEquals(setOf(Falling.Rain, Falling.Hearts), at(2, 14, Sky.Drizzle).falling.keys)
+        assertEquals("Merry Christmas", at(12, 25, null).greeting)
+        assertTrue(at(12, 31, null).fireworks)
+        assertFalse(at(12, 30, null).fireworks)
+        assertTrue(at(8, 1, Sky.Storms).lightning)
+        assertEquals("weather stays without the seasons", setOf(Falling.Rain), at(12, 25, Sky.Rain, seasons = false).falling.keys)
+        assertEquals(Scenery(), at(12, 25, Sky.Clear, seasons = false))
+        val mine = listOf(SpecialDay("Sam's Birthday", 12, 25))
+        assertEquals("the user's own day wins", "Sam's Birthday", at(12, 25, null, mine).greeting)
+        val leap = SpecialDay("Leap", 2, 29)
+        assertTrue(leap.on(LocalDate.of(2027, 2, 28)))
+        assertFalse(leap.on(LocalDate.of(2028, 2, 28)))
+        assertTrue(leap.on(LocalDate.of(2028, 2, 29)))
+        assertEquals(Season.Summer, seasonOf(LocalDate.of(2026, 12, 25), south = true))
+    }
+
+    @Test fun theSkyIsWhereItShouldBe() {
+        val zone = TimeZone.getTimeZone("America/New_York")
+        val city = City("New York", 40.71, -74.01)
+        fun at(month: Int, day: Int, hour: Int, minute: Int = 0) =
+            heavensAt(LocalDate.of(2026, month, day).atTime(hour, minute).atZone(zone.toZoneId()).toInstant().toEpochMilli(), city, zone)
+        assertEquals("noon at midsummer", 72.7f, at(6, 21, 12, 56).sun, 1.5f)
+        assertEquals("sunset on December 30th", 0f, at(12, 30, 16, 38).sun, 2.5f)
+        assertTrue(at(12, 30, 23).sun < -40)
+        assertEquals("full on January 3rd", 0.5f, at(1, 3, 5).moon, 0.04f)
+        val new = at(8, 12, 13).moon
+        assertTrue("new on August 12th, for the eclipse: $new", new < 0.04f || new > 0.96f)
+        val abroad = heavensAt(LocalDate.of(2026, 6, 21).atTime(12, 56).atZone(zone.toZoneId()).toInstant().toEpochMilli(), City("Tokyo", 35.7, 139.7), zone)
+        assertTrue("a city elsewhere doesn't turn day into night", abroad.sun > 60)
+    }
+
+    @Test fun theYearCountsDown() {
         val zone = TimeZone.getTimeZone("America/Los_Angeles")
-        fun at(month: Int, day: Int, hour: Int) = java.time.ZonedDateTime.of(2026, month, day, hour, 0, 0, 0, zone.toZoneId()).toInstant().toEpochMilli()
-        assertEquals("morning", sceneAt(at(12, 30, 9), zone))
-        assertEquals("everyday", sceneAt(at(12, 30, 10), zone))
-        assertEquals("dark early in winter", "movies", sceneAt(at(12, 30, 18), zone))
-        assertEquals("and late in summer", "everyday", sceneAt(at(6, 21, 19), zone))
-        assertEquals("movies", sceneAt(at(6, 22, 1), zone))
-        assertEquals("a night belongs to the day before", sceneDay(at(12, 30, 20), zone), sceneDay(at(12, 31, 2), zone))
-        assertEquals(sceneDay(at(12, 30, 20), zone) + 1, sceneDay(at(12, 31, 8), zone))
-        val evening = Layout(favorites = listOf("a")).autoScene(at(12, 30, 20), listOf(app("a")), zone)
-        assertEquals("movies", evening.scene)
-        assertEquals("nothing to choose favorites from yet", "everyday", Layout().autoScene(at(12, 30, 20), emptyList(), zone).scene)
+        fun at(hour: Int, minute: Int, second: Int = 0, day: Int = 31) =
+            untilNewYear(LocalDate.of(2026, 12, day).atTime(hour, minute, second).atZone(zone.toZoneId()).toInstant().toEpochMilli(), zone)
+        assertEquals(null, at(20, 59))
+        assertEquals("3 h 0 min to 2027", at(21, 0))
+        assertEquals("42 min to 2027", at(23, 18))
+        assertEquals("1 min to 2027", at(23, 59, 30))
+        assertEquals(null, at(23, 30, day = 30))
+    }
+
+    @Test fun holidayMoviesTakeTurns() {
+        fun title(id: Int) = Title(id, false, "T$id")
+        val week = (1..12).map(::title)
+        val festive = (10..30).map(::title)
+        val today = LocalDate.of(2026, 12, 10)
+        val slides = slides(week, listOf(SavedTitle(title(50))), emptyMap(), setOf("movie/25"), emptySet(), today, festive = festive, occasion = "Christmas movies")
+        assertEquals("the user's own leads", "movie/25", slides.first().title.key)
+        assertEquals(3, slides.count { it.label == "Christmas movies" })
+        assertEquals(1, slides.count { it.label == "Saved for later" })
+        assertEquals("nothing twice", slides.size, slides.map { it.title.key }.distinct().size)
+        assertEquals(12, slides.size)
     }
 }

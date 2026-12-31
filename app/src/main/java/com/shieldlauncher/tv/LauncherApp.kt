@@ -13,10 +13,8 @@ import com.shieldlauncher.tv.data.Weather
 import com.shieldlauncher.tv.data.http
 import com.shieldlauncher.tv.data.httpGet
 import com.shieldlauncher.tv.model.Title
-import com.shieldlauncher.tv.model.autoScene
 import com.shieldlauncher.tv.model.toggleSaved
-import com.shieldlauncher.tv.ui.GlowImage
-import com.shieldlauncher.tv.ui.WideGlowImage
+import com.shieldlauncher.tv.ui.Sprites
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,7 +22,7 @@ import kotlinx.coroutines.launch
 
 open class LauncherApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val store by lazy { Store(this, scope) { layout, apps -> layout.autoScene(now(), apps) } }
+    val store by lazy { Store(this, scope) }
     val art by lazy { ArtLoader(this) }
     val wallpapers by lazy { Wallpapers(this) }
     val device by lazy { Device(this) }
@@ -42,6 +40,9 @@ open class LauncherApp : Application() {
 
     open fun now() = System.currentTimeMillis()
 
+    /** How long the background keeps moving after a key press. */
+    open val effectSeconds = 60f
+
     override fun onCreate() {
         super.onCreate()
         store.start()
@@ -49,8 +50,7 @@ open class LauncherApp : Application() {
         plex.start(scope)
         // Ready before the first tile is selected, and drawn away from the main thread.
         scope.launch(Dispatchers.Default) {
-            GlowImage
-            WideGlowImage
+            Sprites.prepare()
         }
     }
 

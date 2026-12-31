@@ -239,7 +239,7 @@ private fun Poster(title: Title, focus: FocusMemory, onClick: () -> Unit) {
     TvSurface(
         id = "title:${title.key}", focus = focus, onClick = onClick, onLongClick = { launcher.toggleSaved(title) }, description = "${title.name}, ${title.line()}",
         modifier = Modifier.size(104.dp, 156.dp), corner = 12.dp, scale = 1.08f, fill = Raised,
-        glow = { art?.let { Color(it.accent) } ?: Dim },
+        rim = { art?.let { Color(it.accent) } ?: Dim },
     ) {
         val image = art?.image
         if (image != null) Image(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

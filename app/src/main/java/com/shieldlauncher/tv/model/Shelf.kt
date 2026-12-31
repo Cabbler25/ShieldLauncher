@@ -3,6 +3,7 @@ package com.shieldlauncher.tv.model
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
+import kotlin.random.Random
 
 /** A title kept for later. [apps] had it when the user last looked; null if that isn't known yet. */
 @Serializable
@@ -48,23 +49,29 @@ data class Slide(val title: Title, val label: String, val badge: String? = null,
  */
 fun slides(
     trending: List<Title>, saved: List<SavedTitle>, known: Map<String, Detail>, inPlex: Set<String>,
-    installed: Set<String>, today: LocalDate, count: Int = 12,
+    installed: Set<String>, today: LocalDate, count: Int = 12, festive: List<Title> = emptyList(), occasion: String = "",
 ): List<Slide> {
     fun slide(title: Title, label: String): Slide {
         if (title.key in inPlex) return Slide(title, label, "In your Plex", true)
         return Slide(title, label, known[title.key]?.streaming(installed)?.firstOrNull()?.let { "On ${it.name}" })
     }
     val (news, quiet) = saved.map { it to it.news(known[it.title.key], installed, today) }.partition { it.second != null }
-    val kept = quiet.take(4).map { slide(it.first.title, "Saved for later") }.toMutableList()
+    val kept = quiet.take(4).map { slide(it.first.title, "Saved for later") }
     val keys = saved.mapTo(HashSet()) { it.title.key }
+    // Around a holiday its movies take turns with the rest: the user's own first, others every day.
+    val fitting = festive.filter { it.key !in keys }.shuffled(Random(today.toEpochDay())).map { slide(it, occasion) }
+        .sortedBy { if (it.inPlex) 0 else if (it.badge != null) 1 else 2 }.take(4)
+    fitting.mapTo(keys) { it.title.key }
     val week = trending.filter { it.key !in keys }.map { slide(it, "Trending this week") }.sortedBy { it.badge == null }
+    val extra = (0 until maxOf(fitting.size, kept.size)).flatMapTo(mutableListOf()) { listOfNotNull(fitting.getOrNull(it), kept.getOrNull(it)) }
     return buildList {
         news.forEach { (item, text) -> add(slide(item.title, text!!)) }
+        if (fitting.isNotEmpty()) add(extra.removeAt(0))
         week.chunked(2).forEach { pair ->
             addAll(pair)
-            if (kept.isNotEmpty()) add(kept.removeAt(0))
+            if (extra.isNotEmpty()) add(extra.removeAt(0))
         }
-        addAll(kept)
+        addAll(extra)
     }.take(count)
 }
 

@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import com.shieldlauncher.tv.model.AppEntry
 import com.shieldlauncher.tv.model.Layout
 import com.shieldlauncher.tv.model.buildHome
+import com.shieldlauncher.tv.model.withoutScenes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,11 +28,7 @@ import java.io.FileNotFoundException
  * read and written on IO. The last app list is kept on disk so a cold start can
  * draw the full home screen before the package manager has answered.
  */
-class Store(
-    context: Context, private val scope: CoroutineScope,
-    /** A last change to the saved layout before it is first shown. */
-    private val arrange: (Layout, List<AppEntry>) -> Layout = { layout, _ -> layout },
-) {
+class Store(context: Context, private val scope: CoroutineScope) {
     private val app = context.applicationContext
     private val json = Json { ignoreUnknownKeys = true }
     private val io = Dispatchers.IO.limitedParallelism(1)
@@ -55,10 +52,9 @@ class Store(
             val (saved, snapshot) = withContext(io) {
                 read(layoutFile, Layout.serializer()) to read(snapshotFile, ListSerializer(AppEntry.serializer()))
             }
-            layout = saved ?: Layout()
+            layout = saved?.withoutScenes() ?: Layout()
             apps = snapshot.orEmpty()
             ready = true
-            update { arrange(it, apps) }
             source.watch()
             refresh()
         }

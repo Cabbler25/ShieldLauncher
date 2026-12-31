@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -52,6 +53,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -60,15 +62,22 @@ import com.shieldlauncher.tv.BuildConfig
 import com.shieldlauncher.tv.model.AppEntry
 import com.shieldlauncher.tv.model.City
 import com.shieldlauncher.tv.model.Prefs
+import com.shieldlauncher.tv.model.SpecialDay
 import com.shieldlauncher.tv.model.addFolder
-import com.shieldlauncher.tv.model.autoScene
+import com.shieldlauncher.tv.model.daysIn
 import com.shieldlauncher.tv.model.deleteFolder
 import com.shieldlauncher.tv.model.moveToFolder
+import com.shieldlauncher.tv.model.nextNewYear
+import com.shieldlauncher.tv.model.previews
 import com.shieldlauncher.tv.model.renameFolder
 import com.shieldlauncher.tv.model.setHidden
 import com.shieldlauncher.tv.model.toggleFavorite
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.Month
+import java.time.ZoneId
+import java.util.Locale
 
 @Composable
 fun OverlayHost(overlay: Overlay, ui: UiState) {
@@ -101,6 +110,9 @@ fun OverlayHost(overlay: Overlay, ui: UiState) {
             Overlay.Found -> FoundScreen(ui, focus)
             Overlay.PlexLink -> PlexLink(ui, focus)
             Overlay.PlexMenu -> PlexMenu(ui, focus)
+            Overlay.Holidays -> HolidaysPanel(ui, focus)
+            Overlay.AddDay -> AddDay(ui, focus)
+            is Overlay.DayMenu -> DayMenu(overlay.day, ui, focus)
         }
     }
 }
@@ -119,7 +131,7 @@ private fun BoxScope.SidePanel(title: String, focus: FocusMemory, entries: List<
         Label(title, Modifier.padding(start = 12.dp, bottom = 14.dp), 22.sp, weight = FontWeight.SemiBold, maxLines = 2)
         if (entries.isEmpty()) Label(empty, Modifier.padding(start = 12.dp), color = Dim, maxLines = 3)
         LazyColumn(contentPadding = PaddingValues(bottom = EdgeY), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(entries, key = { it.label }) { entry ->
+            items(entries.distinctBy { it.label }, key = { it.label }) { entry ->
                 TvSurface(
                     id = entry.label, focus = focus, onClick = entry.onClick,
                     focusedFill = Ink, modifier = Modifier.fillMaxWidth().height(44.dp),
@@ -375,6 +387,8 @@ private val Accents = linkedMapOf(
     0xFFFF5470 to "Red",
 )
 
+private val Effects = linkedMapOf("full" to "Full", "subtle" to "Subtle", "off" to "Off")
+
 private val Evenings = linkedMapOf("auto" to "After sunset", "always" to "Always", "off" to "Off")
 
 private fun <T> next(options: Collection<T>, current: T): T {
@@ -407,13 +421,9 @@ private fun BoxScope.SettingsPanel(ui: UiState, focus: FocusMemory) {
             val connected = launcher.plex.connected
             add(Entry("Plex library", if (connected) "Connected" else "Not connected") { ui.open(if (connected) Overlay.PlexMenu else Overlay.PlexLink) })
         }
-        add(Entry("Scenes by time of day", if (prefs.autoScenes) "On" else "Off") {
-            // Turning it on should do something today, too.
-            set { it.copy(autoScenes = !it.autoScenes, sceneDay = -1) }
-            store.update { it.autoScene(launcher.now(), store.apps) }
-        })
         add(Entry("Evening mode", Evenings[prefs.evening]) { set { it.copy(evening = next(Evenings.keys, it.evening)) } })
-        add(Entry("Living background", if (prefs.living) "On" else "Off") { set { it.copy(living = !it.living) } })
+        add(Entry("Effects", Effects[prefs.effects]) { set { it.copy(effects = next(Effects.keys, it.effects)) } })
+        add(Entry("Seasons and holidays", if (prefs.seasons) "On" else "Off") { ui.open(Overlay.Holidays) })
         add(Entry("Soft sounds", if (prefs.sounds) "On" else "Off") { set { it.copy(sounds = !it.sounds) } })
         add(Entry("Idle clock", if (prefs.idleMinutes == 0) "Off" else "After ${prefs.idleMinutes} min") {
             set { it.copy(idleMinutes = next(listOf(0, 2, 5, 10, 30), it.idleMinutes)) }
@@ -438,6 +448,103 @@ private fun BoxScope.PlexMenu(ui: UiState, focus: FocusMemory) {
         Entry("Done") { ui.back() },
         Entry("Disconnect") { launcher.scope.launch { launcher.plex.disconnect(); launcher.titles.forgetPlex() }; ui.back() },
     ))
+}
+
+@Composable
+private fun BoxScope.HolidaysPanel(ui: UiState, focus: FocusMemory) {
+    val launcher = LocalLauncher.current
+    val store = launcher.store
+    val prefs = store.layout.prefs
+    val country = LocalConfiguration.current.locales[0].country
+    val looks = remember { previews(Instant.ofEpochMilli(launcher.now()).atZone(ZoneId.systemDefault()).year, country) }
+    SidePanel("Seasons and holidays", focus, buildList {
+        add(Entry("Show them", if (prefs.seasons) "On" else "Off") { store.update { it.copy(prefs = it.prefs.copy(seasons = !it.prefs.seasons)) } })
+        add(Entry("Try a look", ui.preview?.let { looks.getOrNull(it)?.name } ?: "Today") {
+            ui.preview = ((ui.preview ?: -1) + 1).takeIf { it < looks.size }
+        })
+        add(Entry("Play the countdown", "10 seconds") {
+            ui.closeAll()
+            ui.party = Party(launcher.now() + 10_000, Instant.ofEpochMilli(nextNewYear(launcher.now())).atZone(ZoneId.systemDefault()).year)
+        })
+        add(Entry("Add a special day", "Birthday…") { ui.open(Overlay.AddDay) })
+        for (day in prefs.days) add(Entry(day.name, dayName(day.month, day.day)) { ui.open(Overlay.DayMenu(day)) })
+    })
+}
+
+private fun dayName(month: Int, day: Int) = "${monthName(month)} $day"
+
+private fun monthName(month: Int) = Month.of(month).getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault())
+
+@Composable
+private fun BoxScope.DayMenu(day: SpecialDay, ui: UiState, focus: FocusMemory) {
+    val store = LocalLauncher.current.store
+    SidePanel(day.name, focus, listOf(
+        Entry("Done", dayName(day.month, day.day)) { ui.back() },
+        Entry("Remove") {
+            store.update { it.copy(prefs = it.prefs.copy(days = it.prefs.days - day)) }
+            ui.back()
+        },
+    ))
+}
+
+@Composable
+private fun AddDay(ui: UiState, focus: FocusMemory) {
+    val launcher = LocalLauncher.current
+    val today = remember { Instant.ofEpochMilli(launcher.now()).atZone(ZoneId.systemDefault()).toLocalDate() }
+    var name by remember { mutableStateOf("") }
+    var month by remember { mutableIntStateOf(today.monthValue) }
+    var day by remember { mutableIntStateOf(today.dayOfMonth) }
+    Row(
+        Modifier.fillMaxSize().background(Night).padding(horizontal = EdgeX, vertical = EdgeY),
+        horizontalArrangement = Arrangement.spacedBy(32.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Label(name.ifEmpty { "What day is it?" }, Modifier.width(KEYBOARD), 28.sp, if (name.isEmpty()) Dim else Ink, FontWeight.SemiBold)
+            Keyboard(name, focus) { name = titleCase(it).take(24) }
+        }
+        Column(Modifier.padding(top = 50.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Wheel("month", monthName(month), focus) {
+                    month = (month - 1 + it + 12) % 12 + 1
+                    day = day.coerceAtMost(daysIn(month))
+                }
+                Wheel("day", "$day", focus) { day = (day - 1 + it + daysIn(month)) % daysIn(month) + 1 }
+                TvSurface(
+                    id = "save", focus = focus, fill = Raised, focusedFill = Ink, modifier = Modifier.width(120.dp).height(WHEEL),
+                    onClick = {
+                        val named = name.trim()
+                        if (named.isNotEmpty()) {
+                            launcher.store.update { layout ->
+                                val others = layout.prefs.days.filter { !it.name.equals(named, ignoreCase = true) }
+                                layout.copy(prefs = layout.prefs.copy(days = others + SpecialDay(named, month, day)))
+                            }
+                            ui.back()
+                        }
+                    },
+                ) { focused -> Label("Save", Modifier.align(Alignment.Center), 18.sp, if (focused) Night else if (name.isBlank()) Dim else Ink, FontWeight.Medium) }
+            }
+            Label("Type a name on the left, such as “Sam's Birthday”. Up and Down change the date. Every year on that day the launcher celebrates.", Modifier.width(420.dp), 14.sp, Dim, maxLines = 4)
+        }
+    }
+}
+
+private val WHEEL = 150.dp
+
+/** Up and Down turn it. */
+@Composable
+private fun Wheel(id: String, value: String, focus: FocusMemory, turn: (Int) -> Unit) = TvSurface(
+    id = id, focus = focus, onClick = { turn(1) }, fill = Raised, focusedFill = Ink, description = "$id $value",
+    modifier = Modifier.width(120.dp).height(WHEEL),
+    onKey = { event ->
+        val by = when (event.key) { Key.DirectionUp -> 1; Key.DirectionDown -> -1; else -> 0 }
+        if (by != 0 && event.type == KeyEventType.KeyDown) turn(by)
+        by != 0
+    },
+) { focused ->
+    val color = if (focused) Night else Ink
+    Label("▲", Modifier.align(Alignment.TopCenter).padding(top = 14.dp), 14.sp, color)
+    Label(value, Modifier.align(Alignment.Center), 28.sp, color, FontWeight.SemiBold)
+    Label("▼", Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), 14.sp, color)
 }
 
 @Composable
@@ -495,7 +602,7 @@ private fun PhotoPicker(ui: UiState, focus: FocusMemory) {
             items(photos, key = { it.toString() }) { uri ->
                 val thumb by produceState<ImageBitmap?>(null, uri) { value = launcher.wallpapers.thumbnail(uri) }
                 TvSurface(
-                    id = uri.toString(), focus = focus, scale = 1.08f, glow = { Dim }, fill = Raised, description = "Photo",
+                    id = uri.toString(), focus = focus, scale = 1.08f, rim = { Dim }, fill = Raised, description = "Photo",
                     modifier = Modifier.aspectRatio(16f / 9f),
                     onClick = {
                         scope.launch {

@@ -29,8 +29,18 @@ Everything loads in the background, and the last copy is kept so startup never w
 - **Saving:** hold OK on a slide or poster, or press **Save for later** on its page. Saved titles join the
   slideshow, say when there is a new episode or a new place to watch, and are listed in the empty search
   screen. The list stays on the Shield.
-- **Scenes by time of day** (in settings) shows Morning from 5 to 10, Movie Night after sunset, and
-  Everyday in between. A scene you choose yourself stays until 5 the next morning.
+
+### Seasons, holidays and effects
+
+- **Effects** (in settings) is Off, Subtle or Full. The background moves for a minute after the last key
+  press, then rests, and an untouched screen draws nothing.
+- **Seasons and holidays** has a switch for all of them, your own special days, a way to look at each
+  look before its time, and a ten-second trial of the countdown.
+- What falls down the screen follows the real weather first, then the holiday, then the season. The sky
+  follows the sun, and the moon has its real phase.
+- Around Halloween, Christmas, New Year and Valentine's Day the slideshow mixes in movies that fit.
+- **New Year's Eve:** the last minute is counted down if the launcher is showing. From 11:45 PM it keeps
+  the Shield awake; any button ends the show.
 
 ### The TMDB key
 
@@ -45,7 +55,7 @@ The JDK and Android SDK live in `C:\Android` (see `gradle.properties` and `local
     .\gradlew :app:testDebugUnitTest    # tests; screenshots land in app\build\screens
     .\gradlew :app:lintRelease
 
-Add `-Pclip` to the tests to also save the frames of a short demo tour.
+`.\gradlew :app:testDebugUnitTest -Pclip --tests "*Clip*"` saves the frames of three short films instead.
 
 ## Install on the Shield
 
@@ -54,7 +64,7 @@ Add `-Pclip` to the tests to also save the frames of a short demo tour.
 3. On this PC, with the address the Shield shows:
 
        C:\Android\sdk\platform-tools\adb.exe connect <address>:5555
-       C:\Android\sdk\platform-tools\adb.exe install -r shield-launcher-0.5.2.apk
+       C:\Android\sdk\platform-tools\adb.exe install -r shield-launcher-0.6.1.apk
 
 It installs as a normal app. It only offers itself as the Home app after you turn on
 **Offer as Home app** in its settings.

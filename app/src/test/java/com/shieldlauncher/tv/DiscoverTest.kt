@@ -80,7 +80,7 @@ internal fun pretendTmdb(address: String): ByteArray? {
         "/w185/p" in path -> scenery(number!!, 185, 278, FILMS[number])
         "/w1280/b" in path -> scenery(number!!, 1280, 720, null)
         "trending" in path || "discover" in path || "search" in path -> """{"results":[${FILMS.indices.joinToString(",", transform = ::item)}]}""".toByteArray()
-        else -> """{${if ("/tv/" in path) "\"number_of_seasons\":2,\"next_episode_to_air\":{\"air_date\":\"${java.time.LocalDate.now().plusDays(if (number == 4) 0L else 9L)}\"}" else "\"runtime\":108"},"watch/providers":{"results":{"US":{"flatrate":[{"provider_id":8,"provider_name":"Netflix"},{"provider_id":2303,"provider_name":"Paramount Plus"}]}}},
+        else -> """{${if ("/tv/" in path) "\"number_of_seasons\":2,\"next_episode_to_air\":{\"air_date\":\"${DAY.plusDays(if (number == 4) 0L else 9L)}\"}" else "\"runtime\":108"},"watch/providers":{"results":{"US":{"flatrate":[{"provider_id":8,"provider_name":"Netflix"},{"provider_id":2303,"provider_name":"Paramount Plus"}]}}},
             "videos":{"results":[{"key":"abc","site":"YouTube","type":"Trailer","official":true}]}}""".toByteArray()
     }
 }
@@ -113,7 +113,7 @@ class PretendPlex {
     }
 }
 
-class DiscoverApp : DemoApp() {
+open class DiscoverApp : DemoApp() {
     @Volatile var online = true
     val server = PretendPlex()
     override val extras = mapOf(
@@ -327,9 +327,8 @@ class PickTest : DiscoverLauncherTest() {
     @Test fun aMoodAndALengthGiveOneSuggestion() {
         awaitTitles()
         press(up, up)
-        pressUntil({ ui.homeFocus.last == "top:scene" }) { left }
-        press(right)
-        assertEquals("top:pick", ui.homeFocus.last)
+        press(left, left, left, left, left, left, left)
+        assertEquals("stops at the first button", "top:pick", ui.homeFocus.last)
         press(ok)
         assertEquals(Overlay.Pick, ui.overlays.last())
         press(right, ok)
@@ -450,47 +449,6 @@ class TogetherTest : DiscoverLauncherTest() {
     }
 }
 
-/** It is evening when this one starts. */
-class EveningApp : DemoApp() {
-    init { hour = 23 }
-}
-
-@Config(application = EveningApp::class)
-class ScenesByTimeTest : LauncherTest() {
-    private fun reopen(at: Int) {
-        (app as DemoApp).hour = at
-        controller.pause().stop()
-        settle(4)
-        controller.start().resume()
-        settle()
-    }
-
-    @Test fun scenesFollowTheDayUntilTheUserChooses() {
-        assertEquals("the first start only collects the apps", "everyday", app.store.layout.scene)
-        val everyday = app.store.layout.favorites
-        reopen(23)
-        assertEquals("movies", app.store.layout.scene)
-        assertTrue("focus is on a favorite", ui.homeFocus.last!!.startsWith("fav:"))
-        reopen(7)
-        assertEquals("morning", app.store.layout.scene)
-        reopen(12)
-        assertEquals("everyday", app.store.layout.scene)
-        assertEquals("favorites are as they were", everyday, app.store.layout.favorites)
-        press(up)
-        pressUntil({ ui.homeFocus.last == "top:scene" }) { left }
-        press(ok, ok)
-        assertEquals("gaming", app.store.layout.scene)
-        reopen(23)
-        assertEquals("the user's choice wins today", "gaming", app.store.layout.scene)
-        app.store.update { it.copy(prefs = it.prefs.copy(sceneDay = it.prefs.sceneDay - 1)) }
-        reopen(23)
-        assertEquals("but not tomorrow", "movies", app.store.layout.scene)
-        app.store.update { it.copy(prefs = it.prefs.copy(autoScenes = false)) }
-        reopen(12)
-        assertEquals("off is off", "movies", app.store.layout.scene)
-    }
-}
-
 class VoiceTest : DiscoverLauncherTest() {
     private val voice get() = (app as DemoApp).says
 
@@ -502,8 +460,8 @@ class VoiceTest : DiscoverLauncherTest() {
     @Test fun spokenWordsFindAppsAndMovies() {
         awaitTitles()
         press(up, up)
-        pressUntil({ ui.homeFocus.last == "top:scene" }) { left }
-        press(right, right)
+        pressUntil({ ui.homeFocus.last == "top:pick" }) { left }
+        press(right)
         assertEquals("top:voice", ui.homeFocus.last)
 
         voice.words = "watch signal hill"
@@ -605,17 +563,54 @@ class LocationTest : LauncherTest() {
 }
 
 /** Not a check: records the frames of a short tour when the build is run with -Pclip. */
-class ClipTest : DiscoverLauncherTest() {
-    @Test fun tour() {
-        assumeTrue(System.getProperty("clip") == "true")
+@Config(application = LivelyApp::class)
+abstract class Clip : DiscoverLauncherTest() {
+    protected fun only() = assumeTrue(System.getProperty("clip") == "true")
+
+    protected fun look(name: String, seconds: Float = 2.6f) {
+        ui.preview = com.shieldlauncher.tv.model.previews(DAY.year, "US").indexOfFirst { it.name == name }
+        settle(220)
+        repeat((seconds / 0.65f).toInt()) { recordPress(if (it % 3 == 2) left else right, after = 17) }
+    }
+}
+
+/** The films of these three are put together outside. */
+class ClipOneTest : Clip() {
+    @Test fun film() {
+        only()
         awaitTitles()
-        record(30)
-        recordPress(up, after = 30)
-        repeat(3) { recordPress(right, after = 40) }
-        recordPress(ok, after = 50)
-        recordPress(back, after = 20)
-        recordPress(down, after = 20)
-        repeat(2) { recordPress(right, after = 14) }
-        record(20)
+        press(up)
+        settle(120)
+        record(50)
+        recordPress(right, after = 40)
+        recordPress(down, after = 14)
+        look("Halloween")
+        look("Christmas")
+    }
+}
+
+class ClipTwoTest : Clip() {
+    @Test fun film() {
+        only()
+        awaitTitles()
+        ui.preview = 13 // it has been snowing for a while
+        press(right)
+        repeat(12) { settle(110); press(if (it % 2 == 0) right else left) }
+        press(down)
+        look("Snow", 3.2f)
+        press(up)
+        look("Storm" + "s", 3.2f)
+    }
+}
+
+class ClipThreeTest : Clip() {
+    @Test fun film() {
+        only()
+        awaitTitles()
+        val from = android.os.SystemClock.uptimeMillis()
+        (app as DemoApp).tick = { android.os.SystemClock.uptimeMillis() - from }
+        ui.party = com.shieldlauncher.tv.ui.Party(app.now() + 5_000, 2027)
+        settle(90)
+        record(230)
     }
 }

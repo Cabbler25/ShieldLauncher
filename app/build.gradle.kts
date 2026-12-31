@@ -22,8 +22,8 @@ android {
         applicationId = "com.shieldlauncher.tv"
         minSdk = 30 // Shield Experience 9 is Android 11
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.5.2"
+        versionCode = 10
+        versionName = "0.6.1"
         buildConfigField("String", "TMDB_KEY", "\"$tmdbKey\"")
     }
 
@@ -56,9 +56,10 @@ android {
                 it.maxHeapSize = "2g"
                 // ./gradlew testDebugUnitTest -Pclip also records frames for a demo clip
                 it.systemProperty("clip", providers.gradleProperty("clip").isPresent)
-                it.maxParallelForks = 5
+                it.maxParallelForks = 6
                 it.forkEvery = 1 // see LauncherTest
-                it.timeout.set(Duration.ofSeconds(if (providers.gradleProperty("clip").isPresent) 160 else 100))
+                it.timeout.set(Duration.ofSeconds(if (providers.gradleProperty("clip").isPresent) 160 else 150))
+                if (!providers.gradleProperty("clip").isPresent) it.exclude("**/Clip*")
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
                 it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
                 it.systemProperty("screens.dir", layout.buildDirectory.dir("screens").get().asFile.path)

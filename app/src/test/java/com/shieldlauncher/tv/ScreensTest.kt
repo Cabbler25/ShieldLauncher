@@ -48,6 +48,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowChoreographer
 import java.io.File
 import java.time.Duration
+import java.time.LocalDate
+import java.time.ZoneId
 
 private val SAMPLES = listOf(
     "Cinema" to 0xFFC62839, "Streamly" to 0xFF1E88E5, "Night Arcade" to 0xFF7B3FE4, "Tunes" to 0xFF1DB87A,
@@ -79,6 +81,8 @@ class PretendVoice(context: android.content.Context) : Voice(context) {
     }
 }
 
+val DAY: LocalDate = LocalDate.of(2026, 5, 12)
+
 /** The real app with invented sample apps installed; every fourth has only an icon. */
 open class DemoApp : LauncherApp() {
     /** No movies here, whatever key this PC has; see DiscoverApp. */
@@ -87,9 +91,13 @@ open class DemoApp : LauncherApp() {
     val says = PretendVoice(this)
     override val voice get() = says
 
-    /** Noon, so that scenes don't depend on when the tests run. */
+    /** Noon on an ordinary day in spring, so that nothing depends on when the tests run. */
     @Volatile var hour = 12
-    override fun now() = java.util.Calendar.getInstance().apply { set(java.util.Calendar.HOUR_OF_DAY, hour); set(java.util.Calendar.MINUTE, 0) }.timeInMillis
+    @Volatile var day: LocalDate = DAY
+    /** Lets the clock run. */
+    @Volatile var tick: () -> Long = { 0 }
+    override fun now(): Long = day.atTime(hour, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() + tick()
+    override val effectSeconds = 2f
 
     /** More apps to install, by package. */
     open val extras = emptyMap<String, Pair<String, Long>>()
@@ -247,7 +255,7 @@ abstract class LauncherTest {
     protected fun record(frames: Int) = repeat(frames) {
         repeat(2) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
         val small = Bitmap.createScaledBitmap(capture(), 1280, 720, true)
-        val dir = File(screensDir, "clip").apply { mkdirs() }
+        val dir = File(screensDir, "clip/${javaClass.simpleName}").apply { mkdirs() }
         File(dir, "%04d.jpg".format(clipFrame++)).outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 95, it) }
     }
 
@@ -260,6 +268,12 @@ abstract class LauncherTest {
         record(after)
     }
 
+    /** A picture of something that is still moving. */
+    protected fun snap(name: String) {
+        Thread.sleep(100)
+        File(screensDir, "$name.png").outputStream().use { capture().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     protected fun shoot(name: String) {
         settle(560) // the living background drifts to a stop
         Thread.sleep(150) // artwork for newly shown tiles loads on real threads
@@ -268,7 +282,7 @@ abstract class LauncherTest {
         val bitmap = capture()
         File(screensDir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val colors = HashSet<Int>()
-        for (x in 0 until 1920 step 40) for (y in 0 until 1080 step 40) colors += bitmap.getPixel(x, y)
+        for (x in 0 until 1920 step 20) for (y in 0 until 1080 step 20) colors += bitmap.getPixel(x, y)
         assertTrue("$name is blank", colors.size > 3)
     }
 
@@ -382,8 +396,8 @@ class SearchTest : LauncherTest() {
     @Test fun searchFindsAppsFromTheLetterGrid() {
         press(up, up)
         press(left, left, left, left, left)
-        assertEquals("stops at the first button", "top:scene", ui.homeFocus.last)
-        press(right, right)
+        assertEquals("stops at the first button", "top:voice", ui.homeFocus.last)
+        press(right)
         assertEquals("top:search", ui.homeFocus.last)
         press(ok)
         assertEquals(Overlay.Search, ui.overlays.single())
@@ -442,24 +456,6 @@ class SettingsTest : LauncherTest() {
         pressUntil({ panel() == "Offer as Home app" }) { down }
         press(ok)
         assertFalse("with another one it can", app.device.offeredAsHome)
-    }
-}
-
-class SceneTest : LauncherTest() {
-    @Test fun onePressSwitchesTheMoodAndFourComeBackAround() {
-        val before = app.store.layout
-        press(up)
-        press(left, left, left, left, left)
-        press(ok)
-        assertEquals("Movie Night", ui.title)
-        assertEquals("movies", app.store.layout.scene)
-        assertTrue("Cinema" !in app.store.home.apps.map { it.label } || "Cinema" !in favorites)
-        assertEquals("focus stays on the button", "top:scene", ui.homeFocus.last)
-        press(ok)
-        assertTrue("Night Arcade" in favorites)
-        shoot("9-gaming")
-        press(ok, ok)
-        assertEquals(before.favorites to before.prefs, app.store.layout.favorites to app.store.layout.prefs.copy(sceneDay = before.prefs.sceneDay))
     }
 }
 
